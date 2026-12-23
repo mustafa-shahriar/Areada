@@ -45,10 +45,14 @@ import app.areada.data.reader.ReadingBookmark
 import app.areada.data.reader.epubBookmarkId
 import app.areada.reader.epub.EpubEngine
 import app.areada.reader.epub.RenderedChapter
+import app.areada.reader.dictionary.DictionaryMatch
+import app.areada.reader.dictionary.DictionaryStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
@@ -64,6 +68,7 @@ internal fun EpubReaderScreen(
     onSaveProgress: (chapterIndex: Int, chapterCount: Int, scrollFraction: Float) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val dictionaryStore = remember(context) { DictionaryStore(context) }
     val renderSectionErrorMessage = stringResource(R.string.unable_render_section)
     var showSettings by rememberSaveable(screen.document.uriString) {
         mutableStateOf(false)
@@ -82,6 +87,15 @@ internal fun EpubReaderScreen(
     }
     var pendingExternalLink by remember(screen.document.uriString) {
         mutableStateOf<Uri?>(null)
+    }
+    var dictionaryWord by remember(screen.document.uriString) {
+        mutableStateOf<String?>(null)
+    }
+    var dictionaryMatch by remember(screen.document.uriString) {
+        mutableStateOf<DictionaryMatch?>(null)
+    }
+    var dictionaryLoading by remember(screen.document.uriString) {
+        mutableStateOf(false)
     }
     var showGoToChapter by rememberSaveable(screen.document.uriString) {
         mutableStateOf(false)
@@ -319,6 +333,24 @@ internal fun EpubReaderScreen(
         }
     }
 
+    LaunchedEffect(dictionaryWord) {
+        val word = dictionaryWord
+        dictionaryMatch = null
+        if (word.isNullOrBlank()) {
+            dictionaryLoading = false
+            return@LaunchedEffect
+        }
+
+        dictionaryLoading = true
+        try {
+            dictionaryMatch = withContext(Dispatchers.IO) {
+                dictionaryStore.lookup(word)
+            }
+        } finally {
+            dictionaryLoading = false
+        }
+    }
+
     if (showSettings) {
         ReaderSettingsSheet(
             preferences = preferences,
@@ -326,6 +358,19 @@ internal fun EpubReaderScreen(
             showOpenPreviousChapterAtEnd = true,
             onDismiss = { showSettings = false },
             onPreferencesChange = onPreferencesChange,
+        )
+    }
+    dictionaryWord?.let { selectedWord ->
+        DictionaryWebView(
+            word = dictionaryMatch?.word ?: selectedWord,
+            definition = dictionaryMatch?.definition,
+            isLoading = dictionaryLoading,
+            noDefinitionLabel = stringResource(R.string.dictionary_no_definition),
+            loadingLabel = stringResource(R.string.dictionary_looking_up),
+            onDismiss = {
+                dictionaryWord = null
+                dictionaryMatch = null
+            },
         )
     }
     if (showGoToChapter) {
@@ -431,6 +476,9 @@ internal fun EpubReaderScreen(
                             onOpenExternalLink = { uri -> pendingExternalLink = uri },
                             onNoteOpen = { note ->
                                 noteText = note
+                            },
+                            onDefineWord = { word ->
+                                dictionaryWord = word
                             },
                             scrollEventId = scrollEventCounter,
                             scrollEventPixels = scrollEventPixels,

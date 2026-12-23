@@ -3,6 +3,13 @@
     <string name="app_name">Areada</string>
     <string name="settings">设置</string>
     <string name="additional_settings">高级设置</string>
+    <string name="dictionary">词典</string>
+    <string name="import_dictionary">导入 StarDict .zip</string>
+    <string name="dictionary_not_imported">尚未导入词典。</string>
+    <string name="dictionary_imported">词典已导入。</string>
+    <string name="dictionary_import_failed">无法导入该词典。</string>
+    <string name="dictionary_no_definition">未找到释义。</string>
+    <string name="dictionary_looking_up">正在查找释义…</string>
     <string name="book_note">笔记</string>
     <string name="theme">主题</string>
     <string name="orientation">方向</string>

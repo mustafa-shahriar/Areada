@@ -2,6 +2,13 @@
     <string name="app_name">Areada</string>
     <string name="settings">Настройки</string>
     <string name="additional_settings">Дополнительные настройки</string>
+    <string name="dictionary">Словарь</string>
+    <string name="import_dictionary">Импортировать StarDict .zip</string>
+    <string name="dictionary_not_imported">Словарь не импортирован.</string>
+    <string name="dictionary_imported">Словарь импортирован.</string>
+    <string name="dictionary_import_failed">Не удалось импортировать этот словарь.</string>
+    <string name="dictionary_no_definition">Определение не найдено.</string>
+    <string name="dictionary_looking_up">Поиск определения…</string>
     <string name="book_note">Заметка к книге</string>
     <string name="theme">Тема</string>
     <string name="orientation">Ориентация</string>

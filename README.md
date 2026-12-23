@@ -14,10 +14,10 @@ Areada supports EPUB, PDF, TXT, FB2, FBZ, FB2 ZIP, and a wide range of archive f
 
 ## Latest Release
 
-Latest version: **v1.1.4**
+Latest version: **v1.1.5**
 
 <p>
-  <a href="https://github.com/iTsMe-Zen/Areada/releases/latest">
+  <a href="https://github.com/mustafa-shahriar/Areada/releases/latest">
     <img src="https://img.shields.io/badge/GitHub-Download-111111?logo=github&logoColor=white" alt="Download from GitHub" />
   </a>
   <a href="https://f-droid.org/en/packages/app.areada/">
@@ -26,6 +26,17 @@ Latest version: **v1.1.4**
 </p>
 
 > **Note:** For the newest APK, use GitHub releases. The latest version may appear on GitHub before F-Droid. F-Droid updates can take some time to become available.
+
+## Publishing a GitHub Release
+
+Push a `v*` tag matching `versionName` in `app/build.gradle.kts` to build and publish a signed APK. Configure these repository Actions secrets first:
+
+- `ANDROID_KEYSTORE_BASE64`: Base64-encoded Android signing keystore.
+- `ANDROID_KEYSTORE_PASSWORD`: Keystore password.
+- `ANDROID_KEY_ALIAS`: Signing key alias.
+- `ANDROID_KEY_PASSWORD`: Signing key password.
+
+Never commit the keystore or its passwords. Use the same signing key as existing releases when publishing an upgrade.
 
 ## Supported Formats
 

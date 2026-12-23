@@ -1,5 +1,8 @@
 ﻿package app.areada.ui.reader
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -45,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.areada.R
+import app.areada.reader.dictionary.DictionaryStore
 import app.areada.data.reader.ReaderButtonLayout
 import app.areada.data.reader.ReaderFontChoice
 import app.areada.data.reader.ReaderNavigationMode
@@ -56,6 +61,9 @@ import app.areada.data.reader.ReaderThemeMode
 import app.areada.data.reader.readingRulerPositionLabel
 import app.areada.data.reader.sanitizeReadingRulerPosition
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +107,26 @@ internal fun ReaderSettingsSheet(
         rulerPositionDraft = preferences.readingRulerPosition
     }
     val localizedContext = LocalContext.current
+    val dictionaryStore = remember(localizedContext) {
+        DictionaryStore(localizedContext.applicationContext)
+    }
+    var dictionaryStatus by rememberSaveable {
+        mutableStateOf<Int?>(null)
+    }
+    val dictionaryScope = rememberCoroutineScope()
+    val dictionaryPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            dictionaryScope.launch {
+                val success = withContext(Dispatchers.IO) {
+                    runCatching { dictionaryStore.importZip(selectedUri) }.isSuccess &&
+                        dictionaryStore.isImported()
+                }
+                dictionaryStatus = if (success) R.string.dictionary_imported else R.string.dictionary_import_failed
+            }
+        }
+    }
 
     val consumeBottomOverScroll = remember {
         object : NestedScrollConnection {
@@ -285,6 +313,29 @@ internal fun ReaderSettingsSheet(
                     title = stringResource(R.string.additional_settings),
                     initialExpanded = false,
                 ) {
+                    SettingsSection(title = stringResource(R.string.dictionary)) {
+                        Text(
+                            text = stringResource(
+                                dictionaryStatus
+                                    ?: if (dictionaryStore.isImported()) R.string.dictionary_imported
+                                    else R.string.dictionary_not_imported,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(R.string.import_dictionary),
+                            modifier = Modifier
+                                .clickable {
+                                    dictionaryPicker.launch(arrayOf("application/zip", "*/*"))
+                                }
+                                .padding(vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    SettingsControlSpacer()
                     SettingsBinaryRow(
                         label = stringResource(R.string.reading_ruler),
                         checked = preferences.readingRuler,

@@ -3,6 +3,13 @@
     <string name="app_name">Areada</string>
     <string name="settings">सेटिङहरू</string>
     <string name="additional_settings">अतिरिक्त सेटिङहरू</string>
+    <string name="dictionary">शब्दकोश</string>
+    <string name="import_dictionary">StarDict .zip आयात गर्नुहोस्</string>
+    <string name="dictionary_not_imported">कुनै शब्दकोश आयात गरिएको छैन।</string>
+    <string name="dictionary_imported">शब्दकोश आयात भयो।</string>
+    <string name="dictionary_import_failed">शब्दकोश आयात गर्न सकिएन।</string>
+    <string name="dictionary_no_definition">कुनै अर्थ भेटिएन।</string>
+    <string name="dictionary_looking_up">अर्थ खोज्दै…</string>
     <string name="book_note">पुस्तक नोट</string>
     <string name="theme">थिम</string>
     <string name="orientation">अभिमुखीकरण</string>

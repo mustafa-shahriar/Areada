@@ -95,6 +95,56 @@ internal class NoteBridge(
     }
 }
 
+internal class DictionarySelectionBridge(
+    private val onWordSelected: (String) -> Unit,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun define(word: String?) {
+        val cleanWord = word
+            ?.trim()
+            ?.replace(Regex("[^\\p{L}\\p{N}'-]+"), " ")
+            ?.trim()
+            ?.substringBefore(' ')
+            .orEmpty()
+        if (cleanWord.isBlank()) return
+        mainHandler.post { onWordSelected(cleanWord) }
+    }
+}
+
+internal fun injectDictionarySelectionHandler(webView: WebView) {
+    webView.evaluateJavascript(
+        """
+        (function() {
+          if (window.__areadaDictionarySelectionHandlerInstalled) return;
+          window.__areadaDictionarySelectionHandlerInstalled = true;
+
+          var lookupTimer = 0;
+          var lastSelection = '';
+          function scheduleLookup() {
+            if (lookupTimer) window.clearTimeout(lookupTimer);
+            lookupTimer = window.setTimeout(function() {
+              var selected = (window.getSelection ? window.getSelection().toString() : '').trim();
+              if (!selected || selected.length > 64) {
+                lastSelection = '';
+                return;
+              }
+              if (selected === lastSelection) return;
+              lastSelection = selected;
+              AreadaDictionary.define(selected);
+            }, 400);
+          }
+
+          document.addEventListener('selectionchange', scheduleLookup);
+          document.addEventListener('touchend', scheduleLookup);
+          document.addEventListener('mouseup', scheduleLookup);
+        })();
+        """.trimIndent(),
+        null,
+    )
+}
+
 internal fun injectNoteHandler(webView: WebView) {
     webView.evaluateJavascript(
         """

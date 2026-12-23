@@ -2,6 +2,13 @@
     <string name="app_name">Areada</string>
     <string name="settings">Configuración</string>
     <string name="additional_settings">Configuración adicional</string>
+    <string name="dictionary">Diccionario</string>
+    <string name="import_dictionary">Importar StarDict .zip</string>
+    <string name="dictionary_not_imported">No hay ningún diccionario importado.</string>
+    <string name="dictionary_imported">Diccionario importado.</string>
+    <string name="dictionary_import_failed">No se pudo importar ese diccionario.</string>
+    <string name="dictionary_no_definition">No se encontró ninguna definición.</string>
+    <string name="dictionary_looking_up">Buscando definición…</string>
     <string name="book_note">Nota del libro</string>
     <string name="theme">Tema</string>
     <string name="orientation">Orientación</string>

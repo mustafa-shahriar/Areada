@@ -1,6 +1,7 @@
 package app.areada.ui.reader
 
 import android.graphics.Color as AndroidColor
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -45,6 +46,7 @@ internal fun EpubWebView(
     onOpenLocalHref: (String) -> Boolean,
     onOpenExternalLink: (Uri) -> Unit,
     onNoteOpen: (String) -> Unit,
+    onDefineWord: (String) -> Unit = {},
     scrollEventId: Int = 0,
     scrollEventPixels: Int = 0,
     searchQuery: String,
@@ -61,6 +63,7 @@ internal fun EpubWebView(
     val latestOnSwipePrevious by rememberUpdatedState(onSwipePrevious)
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
     val latestOnNoteOpen by rememberUpdatedState(onNoteOpen)
+    val latestOnDefineWord by rememberUpdatedState(onDefineWord)
     val latestOnOpenExternalLink by rememberUpdatedState(onOpenExternalLink)
     val latestOnOpenLocalHref by rememberUpdatedState(onOpenLocalHref)
     val latestOnSearchResult by rememberUpdatedState(onSearchResult)
@@ -70,7 +73,7 @@ internal fun EpubWebView(
 
     AndroidView(
         factory = { context ->
-            WebView(context).apply {
+            DictionarySelectionWebView(context) { word -> latestOnDefineWord(word) }.apply {
                 var lastProgress = -1f
                 var lastProgressAt = 0L
                 var lastCanScroll: Boolean? = null
@@ -135,6 +138,7 @@ internal fun EpubWebView(
                         view.postDelayed({ publishScrollState(force = true) }, 170L)
                         view.postDelayed({ publishScrollState(force = true) }, 360L)
                         injectNoteHandler(view)
+                        injectDictionarySelectionHandler(view)
                         applyEpubChapterSearch(
                             webView = view,
                             query = searchQuery,
@@ -324,6 +328,7 @@ internal fun EpubWebView(
             webView.setOnScrollChangeListener(null)
             webView.webViewClient = WebViewClient()
             runCatching { webView.removeJavascriptInterface("AreadaNote") }
+            runCatching { webView.removeJavascriptInterface("AreadaDictionary") }
             webView.destroy()
         },
         modifier = modifier.fillMaxSize(),
@@ -334,6 +339,15 @@ internal data class EpubSearchViewState(
     val query: String,
     val request: Int,
 )
+
+internal class DictionarySelectionWebView(
+    context: Context,
+    onDefineWord: (String) -> Unit,
+) : WebView(context) {
+    init {
+        addJavascriptInterface(DictionarySelectionBridge(onDefineWord), "AreadaDictionary")
+    }
+}
 
 internal data class EpubScrollRequest(
     val id: Int,

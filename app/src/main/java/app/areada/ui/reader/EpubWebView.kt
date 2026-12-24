@@ -4,6 +4,8 @@ import android.graphics.Color as AndroidColor
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -56,6 +58,7 @@ internal fun EpubWebView(
 ) {
     val backgroundColor = AndroidColor.parseColor(renderPalette.backgroundHex)
     val latestScrollRequest by rememberUpdatedState(scrollRequest)
+    val latestInitialScrollFraction by rememberUpdatedState(initialScrollFraction)
     val latestNavigationMode by rememberUpdatedState(navigationMode)
     val latestOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
     val latestOnScrollabilityChange by rememberUpdatedState(onScrollabilityChange)
@@ -73,7 +76,7 @@ internal fun EpubWebView(
 
     AndroidView(
         factory = { context ->
-            DictionarySelectionWebView(context) { word -> latestOnDefineWord(word) }.apply {
+            DictionarySelectionWebView(context, initialScrollFraction) { word -> latestOnDefineWord(word) }.apply {
                 var lastProgress = -1f
                 var lastProgressAt = 0L
                 var lastCanScroll: Boolean? = null
@@ -83,6 +86,9 @@ internal fun EpubWebView(
                     latestOnNoteOpen(note)
                 }
                 fun publishScrollState(force: Boolean = false) {
+                    if (restoreState.isPending) {
+                        return
+                    }
                     val (progress, canScroll) = epubWebViewScrollState(this)
                     val now = SystemClock.uptimeMillis()
                     if (force || abs(progress - lastProgress) >= 0.002f || now - lastProgressAt >= 32L) {
@@ -95,6 +101,7 @@ internal fun EpubWebView(
                         latestOnScrollabilityChange(canScroll)
                     }
                 }
+                restorePublishCallback = { publishScrollState(force = true) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 } else {
@@ -130,13 +137,28 @@ internal fun EpubWebView(
                 }
 
                 webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        restoreWebViewScroll(view, initialScrollFraction)
-                        latestScrollRequest?.let { request ->
-                            applyEpubScrollRequest(view, request.progress)
+                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                        super.onPageCommitVisible(view, url)
+                        if (restoreState.isPending) {
+                            scheduleRestore()
                         }
-                        view.postDelayed({ publishScrollState(force = true) }, 170L)
-                        view.postDelayed({ publishScrollState(force = true) }, 360L)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        val pendingRequest = latestScrollRequest
+                        if (pendingRequest != null) {
+                            restoreState.markScrollRequestHandled()
+                            cancelRestoreCallbacks()
+                            applyEpubScrollRequest(view, pendingRequest.progress)
+                            view.postDelayed({ publishScrollState(force = true) }, 170L)
+                            view.postDelayed({ publishScrollState(force = true) }, 360L)
+                        } else if (restoreState.targetFraction > 0f && !restoreState.cancelledByUser) {
+                            restoreState.prepareForPageFinished()
+                            scheduleRestore()
+                        } else {
+                            view.postDelayed({ publishScrollState(force = true) }, 170L)
+                            view.postDelayed({ publishScrollState(force = true) }, 360L)
+                        }
                         injectNoteHandler(view)
                         injectDictionarySelectionHandler(view)
                         applyEpubChapterSearch(
@@ -272,6 +294,18 @@ internal fun EpubWebView(
                 )
 
                 setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            if (restoreState.shouldCancelOnDown()) {
+                                cancelRestoreByUser()
+                            }
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (restoreState.isPending) {
+                                cancelRestoreByUser()
+                            }
+                        }
+                    }
                     gestureDetector.onTouchEvent(event)
                 }
 
@@ -288,6 +322,8 @@ internal fun EpubWebView(
         update = { webView ->
             if (webView.tag != chapterSignature) {
                 webView.tag = chapterSignature
+                webView.cancelRestoreCallbacks()
+                webView.restoreState.reset(latestInitialScrollFraction)
                 webView.loadDataWithBaseURL(
                     chapter.baseUrl,
                     chapter.html,
@@ -295,14 +331,14 @@ internal fun EpubWebView(
                     "utf-8",
                     null,
                 )
-                webView.post { restoreWebViewScroll(webView, initialScrollFraction) }
-                webView.postDelayed({ restoreWebViewScroll(webView, initialScrollFraction) }, 180L)
             }
 
             scrollRequest?.let { request ->
                 val previousRequestId = webView.getTag(R.id.tag_epub_scroll_request_id) as? Int
                 if (previousRequestId != request.id) {
                     webView.setTag(R.id.tag_epub_scroll_request_id, request.id)
+                    webView.restoreState.markScrollRequestHandled()
+                    webView.cancelRestoreCallbacks()
                     applyEpubScrollRequest(webView, request.progress)
                 }
             }
@@ -322,6 +358,8 @@ internal fun EpubWebView(
             )
         },
         onRelease = { webView ->
+            webView.cancelRestoreCallbacks()
+            webView.restorePublishCallback = null
             webView.stopLoading()
             webView.setFindListener(null)
             webView.setOnTouchListener(null)
@@ -342,10 +380,59 @@ internal data class EpubSearchViewState(
 
 internal class DictionarySelectionWebView(
     context: Context,
+    initialScrollFraction: Float = 0f,
     onDefineWord: (String) -> Unit,
 ) : WebView(context) {
+    val restoreState = EpubScrollRestoreState(initialScrollFraction)
+    var restorePublishCallback: (() -> Unit)? = null
+    private val restoreHandler = Handler(Looper.getMainLooper())
+    private val restoreRunnables = mutableListOf<Runnable>()
+
     init {
         addJavascriptInterface(DictionarySelectionBridge(onDefineWord), "AreadaDictionary")
+    }
+
+    fun verticalScrollMetrics(): Pair<Int, Int> =
+        computeVerticalScrollRange() to computeVerticalScrollExtent()
+
+    fun cancelRestoreCallbacks() {
+        restoreRunnables.forEach { runnable -> restoreHandler.removeCallbacks(runnable) }
+        restoreRunnables.clear()
+    }
+
+    fun cancelRestoreByUser() {
+        restoreState.cancelByUser()
+        cancelRestoreCallbacks()
+    }
+
+    fun scheduleRestore() {
+        cancelRestoreCallbacks()
+        if (!restoreState.isPending || restoreState.cancelledByUser) {
+            return
+        }
+        val lastIndex = EpubRestoreRetryDelaysMs.lastIndex
+        EpubRestoreRetryDelaysMs.forEachIndexed { index, delayMs ->
+            val isFinal = index == lastIndex
+            val runnable = Runnable {
+                if (!restoreState.isPending || restoreState.cancelledByUser) {
+                    return@Runnable
+                }
+                val maxScroll = webViewMaxScroll(this)
+                if (restoreState.onTick(maxScroll = maxScroll, isFinalAttempt = isFinal)) {
+                    scrollTo(scrollX, computeTargetScrollY(maxScroll, restoreState.targetFraction))
+                }
+                if (!restoreState.isPending) {
+                    cancelRestoreCallbacks()
+                    restorePublishCallback?.invoke()
+                }
+            }
+            restoreRunnables += runnable
+            if (delayMs == 0L) {
+                restoreHandler.post(runnable)
+            } else {
+                restoreHandler.postDelayed(runnable, delayMs)
+            }
+        }
     }
 }
 
@@ -360,7 +447,6 @@ internal data class EpubRenderCacheKey(
     val fontChoice: ReaderFontChoice,
     val fontSizeSp: Int,
     val lineSpacingBucket: Int,
-    val scrollToEnd: Boolean,
 )
 
 internal fun trimEpubRenderCache(

@@ -9,6 +9,105 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal const val EpubRestoreMaxAttempts = 6
+
+internal val EpubRestoreRetryDelaysMs = longArrayOf(0L, 60L, 160L, 320L, 550L, 900L)
+
+internal class EpubScrollRestoreState(
+    initialFraction: Float,
+) {
+    var targetFraction: Float = initialFraction.coerceIn(0f, 1f)
+        private set
+    var isPending: Boolean = targetFraction > 0f
+        private set
+    var cancelledByUser: Boolean = false
+        private set
+    var hasAppliedOnce: Boolean = false
+        private set
+    private var lastAppliedMaxScroll: Int = -1
+    private var stableTicks: Int = 0
+    private var attempt: Int = 0
+
+    fun reset(fraction: Float) {
+        targetFraction = fraction.coerceIn(0f, 1f)
+        isPending = targetFraction > 0f
+        cancelledByUser = false
+        hasAppliedOnce = false
+        lastAppliedMaxScroll = -1
+        stableTicks = 0
+        attempt = 0
+    }
+
+    fun cancelByUser() {
+        cancelledByUser = true
+        isPending = false
+    }
+
+    fun markScrollRequestHandled() {
+        cancelledByUser = true
+        isPending = false
+    }
+
+    fun shouldCancelOnDown(): Boolean = hasAppliedOnce
+
+    fun prepareForPageFinished() {
+        if (!cancelledByUser && targetFraction > 0f) {
+            isPending = true
+            attempt = 0
+            stableTicks = 0
+        }
+    }
+
+    fun onTick(maxScroll: Int, isFinalAttempt: Boolean): Boolean {
+        if (!isPending || cancelledByUser) {
+            return false
+        }
+        attempt += 1
+        val shouldApply = maxScroll > 0
+        if (shouldApply) {
+            hasAppliedOnce = true
+            if (maxScroll == lastAppliedMaxScroll) {
+                stableTicks += 1
+            } else {
+                lastAppliedMaxScroll = maxScroll
+                stableTicks = 0
+            }
+            if (stableTicks >= 1 && attempt >= 3) {
+                isPending = false
+            }
+        }
+        if (isFinalAttempt || attempt >= EpubRestoreMaxAttempts) {
+            isPending = false
+        }
+        return shouldApply
+    }
+}
+
+internal fun computeWebViewMaxScroll(range: Int, extent: Int): Int =
+    (range - extent).coerceAtLeast(0)
+
+internal fun computeWebViewScrollFraction(scrollY: Int, maxScroll: Int): Pair<Float, Boolean> {
+    if (maxScroll <= 1) {
+        return 0f to false
+    }
+    return (scrollY.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f) to true
+}
+
+internal fun computeTargetScrollY(maxScroll: Int, progress: Float): Int =
+    (maxScroll.coerceAtLeast(0) * progress.coerceIn(0f, 1f)).roundToInt()
+
+@Suppress("DEPRECATION")
+internal fun webViewMaxScroll(webView: WebView): Int {
+    if (webView is DictionarySelectionWebView) {
+        val (range, extent) = webView.verticalScrollMetrics()
+        if (range > 0 && extent > 0) {
+            return computeWebViewMaxScroll(range, extent)
+        }
+    }
+    val fullHeight = (webView.contentHeight * webView.scale).roundToInt()
+    return computeWebViewMaxScroll(fullHeight, webView.height)
+}
+
 @Suppress("DEPRECATION")
 internal fun restoreWebViewScroll(
     webView: WebView,
@@ -19,8 +118,7 @@ internal fun restoreWebViewScroll(
     }
 
     val restore = {
-        val fullHeight = (webView.contentHeight * webView.scale).toInt()
-        val maxScroll = (fullHeight - webView.height).coerceAtLeast(0)
+        val maxScroll = webViewMaxScroll(webView)
         if (maxScroll > 0) {
             scrollWebViewToProgress(webView, fraction)
         }
@@ -30,38 +128,36 @@ internal fun restoreWebViewScroll(
     webView.postDelayed(restore, 150L)
 }
 
-@Suppress("DEPRECATION")
 internal fun scrollWebViewToProgress(
     webView: WebView,
     progress: Float,
-) {
-    val fullHeight = (webView.contentHeight * webView.scale).toInt()
-    val maxScroll = (fullHeight - webView.height).coerceAtLeast(0)
-    val targetY = (maxScroll * progress.coerceIn(0f, 1f)).roundToInt()
+): Boolean {
+    val maxScroll = webViewMaxScroll(webView)
+    if (maxScroll <= 0) {
+        if (progress <= 0f) {
+            webView.scrollTo(webView.scrollX, 0)
+        }
+        return false
+    }
+    val targetY = computeTargetScrollY(maxScroll, progress)
     webView.scrollTo(webView.scrollX, targetY)
+    return true
 }
 
 internal fun applyEpubScrollRequest(
     webView: WebView,
     progress: Float,
 ) {
-    val scroll = {
+    val scroll = Runnable {
         scrollWebViewToProgress(webView, progress)
     }
-    scroll()
+    scroll.run()
     webView.post(scroll)
     webView.postDelayed(scroll, 80L)
 }
 
-@Suppress("DEPRECATION")
-internal fun epubWebViewScrollState(webView: WebView): Pair<Float, Boolean> {
-    val fullHeight = webView.contentHeight * webView.scale
-    val maxScroll = (fullHeight - webView.height).coerceAtLeast(0f)
-    if (maxScroll <= 1f) {
-        return 0f to false
-    }
-    return (webView.scrollY / maxScroll).coerceIn(0f, 1f) to true
-}
+internal fun epubWebViewScrollState(webView: WebView): Pair<Float, Boolean> =
+    computeWebViewScrollFraction(webView.scrollY, webViewMaxScroll(webView))
 
 @Suppress("DEPRECATION")
 internal fun resetWebViewZoom(webView: WebView) {

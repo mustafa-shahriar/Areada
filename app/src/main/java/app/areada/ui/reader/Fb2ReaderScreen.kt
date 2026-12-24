@@ -34,6 +34,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.areada.R
 import app.areada.data.reader.ReaderNavigationMode
 import app.areada.data.reader.ReaderPreferences
@@ -43,6 +46,7 @@ import app.areada.data.reader.epubBookmarkId
 import app.areada.reader.fb2.Fb2Book
 import app.areada.reader.fb2.Fb2Engine
 import app.areada.reader.epub.RenderedChapter
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -90,7 +94,6 @@ internal fun Fb2ReaderScreen(
         preferences.fontChoice,
         preferences.fontSizeSp,
         preferences.lineSpacing,
-        preferences.openPreviousChapterAtEnd,
     ) {
         EpubRenderCacheKey(
             chapterIndex = chapterIndex,
@@ -98,14 +101,13 @@ internal fun Fb2ReaderScreen(
             fontChoice = preferences.fontChoice,
             fontSizeSp = preferences.fontSizeSp,
             lineSpacingBucket = (preferences.lineSpacing * 100f).roundToInt(),
-            scrollToEnd = preferences.openPreviousChapterAtEnd,
         )
     }
     var scrollFraction by rememberSaveable(screen.document.uriString) {
         mutableFloatStateOf(screen.initialScrollFraction.coerceIn(0f, 1f))
     }
     var sectionScrollable by remember(screen.document.uriString, chapterIndex) {
-        mutableStateOf(false)
+        mutableStateOf<Boolean?>(null)
     }
     var scrollRequestId by remember(screen.document.uriString) {
         mutableIntStateOf(0)
@@ -146,15 +148,32 @@ internal fun Fb2ReaderScreen(
     val latestChapterIndex by rememberUpdatedState(chapterIndex)
     val latestScrollFraction by rememberUpdatedState(scrollFraction)
     val latestSectionScrollable by rememberUpdatedState(sectionScrollable)
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastSavedPosition by remember(screen.document.uriString) {
+        mutableStateOf(chapterIndex to scrollFraction)
+    }
+
+    fun saveCurrentProgress() {
+        val chapterCount = screen.book.chapters.size
+        val effectiveFraction = if (latestChapterIndex >= chapterCount - 1 && latestSectionScrollable == false) {
+            1f
+        } else {
+            latestScrollFraction
+        }
+        lastSavedPosition = latestChapterIndex to effectiveFraction
+        latestOnSaveProgress(latestChapterIndex, chapterCount, effectiveFraction)
+    }
 
     fun switchToChapter(nextIndex: Int) {
         if (nextIndex !in screen.book.chapters.indices || nextIndex == chapterIndex) return
         sectionScrollRequest = null
-        sectionScrollable = false
+        sectionScrollable = null
         val targetFraction = if (nextIndex < chapterIndex && preferences.openPreviousChapterAtEnd) 1f else 0f
         scrollFraction = targetFraction
         chapterIndex = nextIndex
-        onSaveProgress(nextIndex, screen.book.chapters.size, targetFraction)
+        lastSavedPosition = nextIndex to targetFraction
+        latestOnSaveProgress(nextIndex, screen.book.chapters.size, targetFraction)
     }
 
     val hapticFeedback = LocalHapticFeedback.current
@@ -183,20 +202,28 @@ internal fun Fb2ReaderScreen(
         sectionScrollRequest = EpubScrollRequest(id = scrollRequestId, progress = cleanProgress)
     }
 
-    DisposableEffect(screen.document.uriString) {
-        onDispose {
-            val chapterCount = screen.book.chapters.size
-            val effectiveFraction = if (latestChapterIndex >= chapterCount - 1 && !latestSectionScrollable) {
-                1f
-            } else {
-                latestScrollFraction
+    LaunchedEffect(screen.document.uriString, chapterIndex, scrollFraction) {
+        if (chapterIndex to scrollFraction == lastSavedPosition) {
+            return@LaunchedEffect
+        }
+        delay(400L)
+        saveCurrentProgress()
+    }
+
+    DisposableEffect(screen.document.uriString, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                saveCurrentProgress()
             }
-            onSaveProgress(latestChapterIndex, chapterCount, effectiveFraction)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            saveCurrentProgress()
         }
     }
 
     LaunchedEffect(screen.document.uriString, renderCacheKey, renderPalette) {
-        ignoreScrollCallbacksUntil = SystemClock.uptimeMillis() + 650L
         renderedChapter = null
         chapterError = null
         runCatching {
@@ -205,7 +232,7 @@ internal fun Fb2ReaderScreen(
                 chapterIndex = chapterIndex,
                 preferences = preferences,
                 paletteOverride = renderPalette,
-                scrollToEnd = preferences.openPreviousChapterAtEnd,
+                scrollToEnd = false,
             )
         }
             .onSuccess { chapter ->
@@ -270,7 +297,7 @@ internal fun Fb2ReaderScreen(
                 renderedChapter == null -> LoadingState(label = stringResource(R.string.rendering_section))
                 else -> {
                     val chapter = renderedChapter ?: return@Box
-                    key(screen.document.uriString) {
+                    key(screen.document.uriString, renderCacheKey) {
                         val renderedIndex = chapterIndex
                         EpubWebView(
                             chapter = chapter,
@@ -378,7 +405,7 @@ internal fun Fb2ReaderScreen(
                             onRight = ::goToNextChapter,
                             progressFraction = scrollFraction,
                             progressPercentFraction = (
-                                (chapterIndex + if (chapterIndex >= screen.book.chapters.size - 1 && !sectionScrollable) {
+                                (chapterIndex + if (chapterIndex >= screen.book.chapters.size - 1 && sectionScrollable == false) {
                                     1f
                                 } else {
                                     scrollFraction.coerceIn(0f, 1f)

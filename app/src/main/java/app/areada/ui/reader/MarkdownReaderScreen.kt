@@ -28,6 +28,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.areada.R
 import app.areada.data.reader.ReaderNavigationMode
 import app.areada.data.reader.ReaderPreferences
@@ -38,6 +41,7 @@ import app.areada.data.reader.renderPalette
 import app.areada.reader.epub.RenderedChapter
 import app.areada.reader.markdown.MarkdownBook
 import app.areada.reader.markdown.MarkdownEngine
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -60,7 +64,7 @@ internal fun MarkdownReaderScreen(
     var scrollFraction by rememberSaveable(screen.document.uriString) {
         mutableFloatStateOf(screen.initialScrollFraction.coerceIn(0f, 1f))
     }
-    var sectionScrollable by remember(screen.document.uriString) { mutableStateOf(false) }
+    var sectionScrollable by remember(screen.document.uriString) { mutableStateOf<Boolean?>(null) }
     var scrollRequestId by remember(screen.document.uriString) { mutableIntStateOf(0) }
     var sectionScrollRequest by remember(screen.document.uriString) { mutableStateOf<EpubScrollRequest?>(null) }
     var ignoreScrollCallbacksUntil by remember(screen.document.uriString) { mutableStateOf(0L) }
@@ -80,19 +84,44 @@ internal fun MarkdownReaderScreen(
     var chapterSearchBackwards by rememberSaveable(screen.document.uriString) { mutableStateOf(false) }
     val renderPalette = rememberReaderRenderPalette(preferences.themeMode)
     val chapterTitle = screen.book.title
-    val latestScrollFraction by remember { mutableFloatStateOf(scrollFraction) }
+    val latestScrollFraction by rememberUpdatedState(scrollFraction)
+    val latestSectionScrollable by rememberUpdatedState(sectionScrollable)
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastSavedFraction by remember(screen.document.uriString) {
+        mutableStateOf(scrollFraction)
+    }
     val currentBookmarkId = epubBookmarkId(screen.document.uriString, 0, scrollFraction)
     val currentBookmarked = bookmarks.any { it.id == currentBookmarkId }
 
-    DisposableEffect(screen.document.uriString) {
+    fun saveCurrentProgress() {
+        val effectiveFraction = if (latestSectionScrollable == false) 1f else latestScrollFraction
+        lastSavedFraction = effectiveFraction
+        latestOnSaveProgress(0, 1, effectiveFraction)
+    }
+
+    LaunchedEffect(screen.document.uriString, scrollFraction) {
+        if (scrollFraction == lastSavedFraction) {
+            return@LaunchedEffect
+        }
+        delay(400L)
+        saveCurrentProgress()
+    }
+
+    DisposableEffect(screen.document.uriString, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                saveCurrentProgress()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            val effectiveFraction = if (!sectionScrollable) 1f else latestScrollFraction
-            onSaveProgress(0, 1, effectiveFraction)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            saveCurrentProgress()
         }
     }
 
     LaunchedEffect(screen.document.uriString, preferences, renderPalette) {
-        ignoreScrollCallbacksUntil = SystemClock.uptimeMillis() + 650L
         renderedChapter = null
         chapterError = null
         val baseUrl = runCatching {

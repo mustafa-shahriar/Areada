@@ -2347,10 +2347,11 @@ class ReaderViewModel : ViewModel() {
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            val latestState = _uiState.value
             if (completed) {
-                RecentDocumentStore.save(appContext, updatedState.recents)
+                RecentDocumentStore.save(appContext, latestState.recents)
             }
-            ReaderStateStore.saveProgress(appContext, updatedState.progressByUri)
+            ReaderStateStore.saveProgress(appContext, latestState.progressByUri)
         }
     }
 

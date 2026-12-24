@@ -37,6 +37,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.areada.R
 import app.areada.data.reader.ReaderNavigationMode
 import app.areada.data.reader.ReaderPreferences
@@ -130,7 +133,7 @@ internal fun EpubReaderScreen(
         mutableFloatStateOf(screen.initialScrollFraction.coerceIn(0f, 1f))
     }
     var sectionScrollable by remember(screen.document.uriString, chapterIndex) {
-        mutableStateOf(false)
+        mutableStateOf<Boolean?>(null)
     }
     var scrollRequestId by remember(screen.document.uriString) {
         mutableIntStateOf(0)
@@ -171,6 +174,11 @@ internal fun EpubReaderScreen(
     val latestChapterIndex by rememberUpdatedState(chapterIndex)
     val latestScrollFraction by rememberUpdatedState(scrollFraction)
     val latestSectionScrollable by rememberUpdatedState(sectionScrollable)
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastSavedPosition by remember(screen.document.uriString) {
+        mutableStateOf(chapterIndex to scrollFraction)
+    }
     val renderedChapterCache = remember(screen.document.uriString) {
         mutableStateMapOf<EpubRenderCacheKey, RenderedChapter>()
     }
@@ -180,7 +188,6 @@ internal fun EpubReaderScreen(
         preferences.fontChoice,
         preferences.fontSizeSp,
         preferences.lineSpacing,
-        preferences.openPreviousChapterAtEnd,
     ) {
         EpubRenderCacheKey(
             chapterIndex = chapterIndex,
@@ -188,8 +195,18 @@ internal fun EpubReaderScreen(
             fontChoice = preferences.fontChoice,
             fontSizeSp = preferences.fontSizeSp,
             lineSpacingBucket = (preferences.lineSpacing * 100f).roundToInt(),
-            scrollToEnd = preferences.openPreviousChapterAtEnd,
         )
+    }
+
+    fun saveCurrentProgress() {
+        val chapterCount = screen.book.chapters.size
+        val effectiveFraction = if (latestChapterIndex >= chapterCount - 1 && latestSectionScrollable == false) {
+            1f
+        } else {
+            latestScrollFraction
+        }
+        lastSavedPosition = latestChapterIndex to effectiveFraction
+        latestOnSaveProgress(latestChapterIndex, chapterCount, effectiveFraction)
     }
 
     fun switchToChapter(nextIndex: Int) {
@@ -198,7 +215,7 @@ internal fun EpubReaderScreen(
         }
 
         sectionScrollRequest = null
-        sectionScrollable = false
+        sectionScrollable = null
         val targetFraction = if (nextIndex < chapterIndex && preferences.openPreviousChapterAtEnd) {
             1f
         } else {
@@ -210,7 +227,8 @@ internal fun EpubReaderScreen(
         chapterSearchQuery = ""
         chapterSearchCurrent = 0
         chapterSearchCount = 0
-        onSaveProgress(nextIndex, screen.book.chapters.size, targetFraction)
+        lastSavedPosition = nextIndex to targetFraction
+        latestOnSaveProgress(nextIndex, screen.book.chapters.size, targetFraction)
     }
 
     val hapticFeedback = LocalHapticFeedback.current
@@ -259,21 +277,28 @@ internal fun EpubReaderScreen(
         return true
     }
 
-    DisposableEffect(screen.document.uriString) {
-        onDispose {
-            val chapterCount = screen.book.chapters.size
-            val effectiveFraction = if (latestChapterIndex >= chapterCount - 1 && !latestSectionScrollable) {
-                1f
-            } else {
-                latestScrollFraction
+    LaunchedEffect(screen.document.uriString, chapterIndex, scrollFraction) {
+        if (chapterIndex to scrollFraction == lastSavedPosition) {
+            return@LaunchedEffect
+        }
+        delay(400L)
+        saveCurrentProgress()
+    }
+
+    DisposableEffect(screen.document.uriString, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                saveCurrentProgress()
             }
-            onSaveProgress(latestChapterIndex, chapterCount, effectiveFraction)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            saveCurrentProgress()
         }
     }
 
     LaunchedEffect(screen.document.uriString, renderCacheKey, renderPalette) {
-        ignoreScrollCallbacksUntil = SystemClock.uptimeMillis() + 650L
-
         renderedChapterCache[renderCacheKey]?.let { cachedChapter ->
             renderedChapter = cachedChapter
             chapterError = null
@@ -288,7 +313,7 @@ internal fun EpubReaderScreen(
                 chapterIndex = chapterIndex,
                 preferences = preferences,
                 paletteOverride = renderPalette,
-                scrollToEnd = preferences.openPreviousChapterAtEnd,
+                scrollToEnd = false,
             )
         }
             .onSuccess { chapter ->
@@ -556,7 +581,7 @@ internal fun EpubReaderScreen(
                             onRight = ::goToNextChapter,
                             progressFraction = scrollFraction,
                             progressPercentFraction = (
-                                (chapterIndex + if (chapterIndex >= screen.book.chapters.size - 1 && !sectionScrollable) {
+                                (chapterIndex + if (chapterIndex >= screen.book.chapters.size - 1 && sectionScrollable == false) {
                                     1f
                                 } else {
                                     scrollFraction.coerceIn(0f, 1f)

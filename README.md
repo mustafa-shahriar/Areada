@@ -14,7 +14,7 @@ Areada supports EPUB, PDF, TXT, FB2, FBZ, FB2 ZIP, and a wide range of archive f
 
 ## Latest Release
 
-Latest version: **v1.1.5**
+Latest version: **v1.1.6**
 
 <p>
   <a href="https://github.com/mustafa-shahriar/Areada/releases/latest">
